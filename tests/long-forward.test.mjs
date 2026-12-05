@@ -220,6 +220,7 @@ test('runner polls stale upstream until the actual market date advances',async()
  const stale=structuredClone(f.source);
  const now='2026-10-14T03:37:00Z';
  shiftTo(f,'2026-10-13','2026-10-14',now);
+ f.bars.at(-1).date='2026-10-13T00:00:00Z';
  let reads=0,waits=0;
  const fetcher=async(url,opts)=>{
   if(url.endsWith('/git/ref/heads/ops-state'))reads++;
@@ -230,6 +231,6 @@ test('runner polls stale upstream until the actual market date advances',async()
  };
  const r=await runLongForward({now,token:'fixture',rowsPath:join(dir,'ledger.jsonl'),
   statusPath:join(dir,'status.json'),fetcher,sleep:async()=>{waits++}});
- assert.equal(r.decision,'APPEND');assert.equal(r.status.lastRecordedSession,'2026-10-13');
+ assert.equal(r.decision,'APPEND',r.reason);assert.equal(r.status.lastRecordedSession,'2026-10-13');
  assert.equal(reads,2);assert.equal(waits,1);
 });
