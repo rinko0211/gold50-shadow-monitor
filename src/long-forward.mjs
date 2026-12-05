@@ -5,7 +5,7 @@ import {dirname,resolve} from 'node:path';
 import {buildShadowArtifact,sha256,STRATEGY_ID,STRATEGY_VERSION} from './shadow.mjs';
 import {sanitizeArtifact,tiingoBarsFromResponse} from './phase-c-monitor.mjs';
 import {canonicalDecision} from './audit.mjs';
-import {isNyseSession,nextNyseSession,completedNyseSessionsSince} from './calendar.mjs';
+import {isNyseSession,nextNyseSession,completedNyseSessionsSince,nyClock,isCompletedNyseSession} from './calendar.mjs';
 
 export const START='2026-10-12';
 export const BASELINE='gold50-prospective-forward-v1-20261012';
@@ -17,7 +17,44 @@ const SHA256=/^[0-9a-f]{64}$/;
 const validWeight=n=>typeof n==='number'&&Number.isFinite(n)&&n>=0&&n<=1;
 const isoDate=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&!Number.isNaN(Date.parse(d+'T12:00:00Z'))&&new Date(d+'T12:00:00Z').toISOString().slice(0,10)===d;
 const before=(d,days)=>{const x=new Date(d+'T12:00:00Z');x.setUTCDate(x.getUTCDate()-days);return x.toISOString().slice(0,10)};
-const errorCode=e=>e instanceof SyntaxError?'INVALID_UPSTREAM_JSON':'SOURCE_OR_PROVIDER_UNAVAILABLE';
+const errorCode=e=>e?.diagnosticCode??(e instanceof SyntaxError?'INVALID_UPSTREAM_JSON':'SOURCE_OR_PROVIDER_UNAVAILABLE');
+const fail=code=>Object.assign(Error(code),{diagnosticCode:code});
+const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const TRANSIENT=new Set([408,425,429,500,502,503,504]);
+const READY=new Set(['latest','market_closed']);
+export function latestCompletedSession(now){
+ let d=nyClock(now).localDate;
+ while(!isCompletedNyseSession(d,now))d=before(d,1);
+ return d;
+}
+export function parseUpstream(bytes,stage){
+ try{return JSON.parse(bytes)}catch{throw fail(stage+'_INVALID_JSON')}
+}
+export async function get(fetcher,url,headers={},stage='UPSTREAM',sleep=delay){
+ for(let i=0;i<3;i++){
+  let code;
+  try{
+   const r=await fetcher(url,{method:'GET',redirect:'error',cache:'no-store',
+    signal:AbortSignal.timeout(10000),headers:{'User-Agent':'Gold50-Research-Forward/1',...headers}});
+   if(r?.ok===true&&r.status===200){
+    const body=await r.text();
+    if(!body||body.length>1_500_000)throw fail(stage+'_INVALID_BODY');
+    return body;
+   }
+   const status=Number.isInteger(r?.status)?r.status:0;
+   code=stage+'_HTTP_'+status;
+   if(!TRANSIENT.has(status))throw fail(code);
+  }catch(e){
+   if(e?.diagnosticCode)throw e;
+   code=stage+'_NETWORK_OR_TIMEOUT';
+  }
+  if(i===2)throw fail(code);
+  await sleep(1000*(i+1));
+ }
+}
+export const WAITABLE=new Set(['UPSTREAM_STATE_NOT_READY','SOURCE_STALE','UPSTREAM_SIGNAL_STALE',
+ 'GITHUB_MARKET_DATE_PENDING','GLD_STALE','GLD_MISSING']);
+
 const makeStatus=(rows,now,attempt,code)=>({
  schemaVersion:1,baseline:BASELINE,startDate:START,
  state:attempt==='BLOCKED'?'CHECK_DATA':rows.length?'ACCUMULATING':'WAITING_FIRST_VALID_SESSION',
@@ -58,25 +95,46 @@ async function load(path){
  let raw='';try{raw=await readFile(path,'utf8')}catch(e){if(e.code!=='ENOENT')throw e}
  return validateRows(raw.split(/\r?\n/).filter(Boolean).map(s=>JSON.parse(s)));
 }
-async function get(fetcher,url,headers={}){
- const r=await fetcher(url,{method:'GET',redirect:'error',cache:'no-store',
-  headers:{'User-Agent':'Gold50-Research-Forward/1',...headers}});
- if(!r||r.status!==200||r.ok!==true)throw Error('HTTP_UPSTREAM_FAILED');
- const body=await r.text();
- if(!body||body.length>1_500_000)throw Error('BODY_INVALID');
- return body;
-}
-/** GitHub ref is read once; Signal/Status are both read from that one immutable commit. */
-export async function pinnedSource(fetcher=globalThis.fetch){
- const root=JSON.parse(await get(fetcher,REF_URL));
- const sha=root?.object?.sha;
- if(root?.ref!=='refs/heads/ops-state'||root.object?.type!=='commit'||!SHA40.test(sha))
-  throw Error('UNTRUSTED_OPS_STATE_REF');
+/** Always read the signal/status pair at a single immutable commit. */
+export async function sourceAtCommit(sha,fetcher=globalThis.fetch,sleep=delay){
+ if(!SHA40.test(sha))throw fail('UNTRUSTED_OPS_STATE_REF');
  const base=RAW+sha+'/github-pages/public/data/';
  const [signalBytes,statusBytes]=await Promise.all([
-  get(fetcher,base+'signal.json'),get(fetcher,base+'status.json')
+  get(fetcher,base+'signal.json',{},'GITHUB_SIGNAL',sleep),
+  get(fetcher,base+'status.json',{},'GITHUB_STATUS',sleep)
  ]);
- return{sha,signalBytes,statusBytes,signal:JSON.parse(signalBytes),status:JSON.parse(statusBytes)};
+ return{sha,signalBytes,statusBytes,signal:parseUpstream(signalBytes,'GITHUB_SIGNAL'),
+  status:parseUpstream(statusBytes,'GITHUB_STATUS')};
+}
+export async function pinnedSource(fetcher=globalThis.fetch,sleep=delay){
+ const root=parseUpstream(await get(fetcher,REF_URL,{},'GITHUB_REF',sleep),'GITHUB_REF');
+ const sha=root?.object?.sha;
+ if(root?.ref!=='refs/heads/ops-state'||root.object?.type!=='commit'||!SHA40.test(sha))
+  throw fail('UNTRUSTED_OPS_STATE_REF');
+ return sourceAtCommit(sha,fetcher,sleep);
+}
+const stable=x=>Array.isArray(x)?x.map(stable):x&&typeof x==='object'?
+ Object.fromEntries(Object.keys(x).sort().map(k=>[k,stable(x[k])])):x;
+function economicSignal(signal){
+ const {generatedAt,state,warnings,suggestion,...decision}=signal;
+ return JSON.stringify(stable(decision));
+}
+export async function verifiedRecordedSource(row,fetcher,sleep=delay){
+ const original=await sourceAtCommit(row.sourceCommit,fetcher,sleep);
+ if(sha256(original.signalBytes)!==row.signalSha256||sha256(original.statusBytes)!==row.statusSha256||
+  original.signal.dataDate!==row.marketDataDate||original.signal.signal?.target!==row.sourceTarget)
+  throw fail('RECORDED_SOURCE_HASH_MISMATCH');
+ return original;
+}
+export async function classifyRevision(source,row,fetcher,sleep=delay){
+ const original=await verifiedRecordedSource(row,fetcher,sleep);
+ const d=row.marketDataDate;
+ if(economicSignal(source.signal)!==economicSignal(original.signal)||
+  source.status?.signalDate!==d||source.status?.marketDataDate!==d||
+  !READY.has(source.signal?.state)||!READY.has(source.status?.state)||
+  source.status?.actionStatus!=='success'||(source.status?.errors?.length??0)>0)
+  return{kind:'BLOCKED',code:'ORIGINAL_SOURCE_REVISED'};
+ return{kind:'DUPLICATE',code:'REGENERATED_SOURCE_EQUIVALENT'};
 }
 export function decideForward({now,source,gold,rows}){
  validateRows(rows);
@@ -126,33 +184,50 @@ export function decideForward({now,source,gold,rows}){
  }};
 }
 export async function runLongForward({
- now=new Date().toISOString(),token=process.env.TIINGO_API_TOKEN,
+ now,token=process.env.TIINGO_API_TOKEN,
  rowsPath=resolve('forward/ledger.jsonl'),statusPath=resolve('forward/status.json'),
- fetcher=globalThis.fetch
+ fetcher=globalThis.fetch,sleep=delay,polls=3,pollDelayMs=30000
 }={}){
  const rows=await load(rowsPath);
- let d;
+ let d, evaluatedAt;
+ for(let i=0;i<polls;i++){
+ evaluatedAt=now??new Date().toISOString();
  try{
-  const source=await pinnedSource(fetcher);
-  if(source.signal.dataDate<START||source.signal.dataDate===rows.at(-1)?.marketDataDate){
-   d=decideForward({now,source,gold:null,rows});
+  const source=await pinnedSource(fetcher,sleep);
+  const marketDate=source.signal?.dataDate;
+  if(!isoDate(marketDate))throw fail('GITHUB_SIGNAL_INVALID_DATE');
+  if(marketDate>=START&&marketDate<latestCompletedSession(evaluatedAt)){
+   d={kind:'BLOCKED',code:'GITHUB_MARKET_DATE_PENDING'};
+  }else if(marketDate<START||marketDate===rows.at(-1)?.marketDataDate){
+   d=decideForward({now:evaluatedAt,source,gold:null,rows});
+   if(d.code==='ORIGINAL_SOURCE_REVISED')
+    d=await classifyRevision(source,rows.at(-1),fetcher,sleep);
+  }else if(!READY.has(source.signal?.state)||!READY.has(source.status?.state)){
+   d={kind:'BLOCKED',code:'UPSTREAM_STATE_NOT_READY'};
   }else if(!token){
    d={kind:'BLOCKED',code:'TIINGO_API_TOKEN_MISSING'};
   }else{
    const url=GLD+'?startDate='+before(source.signal.dataDate,14)+
     '&endDate='+source.signal.dataDate;
-   const bytes=await get(fetcher,url,{Authorization:'Token '+token,Accept:'application/json'});
-   const gold=tiingoBarsFromResponse(JSON.parse(bytes),now);
+   const bytes=await get(fetcher,url,{Authorization:'Token '+token,Accept:'application/json'},'TIINGO_GLD',sleep);
+   evaluatedAt=now??new Date().toISOString();
+   const parsed=parseUpstream(bytes,'TIINGO_GLD');
+   if(!Array.isArray(parsed))throw fail('TIINGO_GLD_INVALID_BARS');
+   const gold=tiingoBarsFromResponse(parsed,evaluatedAt);
    gold.dataSha256=sha256(bytes);
-   d=decideForward({now,source,gold,rows});
+   if(marketDate<latestCompletedSession(evaluatedAt))d={kind:'BLOCKED',code:'GITHUB_MARKET_DATE_PENDING'};
+   else d=decideForward({now:evaluatedAt,source,gold,rows});
   }
  }catch(e){d={kind:'BLOCKED',code:errorCode(e)}}
+ if(d.kind!=='BLOCKED'||!WAITABLE.has(d.code)||i===polls-1)break;
+ await sleep(pollDelayMs);
+ }
  if(d.kind==='APPEND'){
   await mkdir(dirname(rowsPath),{recursive:true});
   await writeFile(rowsPath,JSON.stringify(d.record)+'\n',{flag:'a',encoding:'utf8'});
   rows.push(d.record);
  }
- let st=makeStatus(rows,now,d.kind,d.code);
+ let st=makeStatus(rows,evaluatedAt,d.kind,d.code);
  await mkdir(dirname(statusPath),{recursive:true});
  let prior=null;try{prior=JSON.parse(await readFile(statusPath,'utf8'))}catch{}
  const same=prior?.state===st.state&&prior?.reasonCode===st.reasonCode&&

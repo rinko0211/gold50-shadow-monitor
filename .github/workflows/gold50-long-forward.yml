@@ -2,7 +2,8 @@ name: Gold50 Prospective Forward (Research Only)
 
 on:
   schedule:
-    - cron: '37 3,9,15 * * 2-6'
+    - cron: '37 21,23 * * 1-5'
+    - cron: '37 3,7,11,13 * * 2-6'
   workflow_dispatch:
   push:
     branches: [main]
@@ -27,7 +28,7 @@ concurrency:
 jobs:
   observe:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     if: github.ref == 'refs/heads/main'
     steps:
       - name: Checkout exact main

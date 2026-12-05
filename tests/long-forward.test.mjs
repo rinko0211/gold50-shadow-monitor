@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,readFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {pinnedSource,decideForward,runLongForward,validateRows,START,BASELINE} from '../src/long-forward.mjs';
+import {pinnedSource,decideForward,runLongForward,validateRows,START,BASELINE,get,latestCompletedSession,classifyRevision} from '../src/long-forward.mjs';
 import {tiingoBarsFromResponse} from '../src/phase-c-monitor.mjs';
 const SHA='a'.repeat(40);
 const NOW='2026-10-13T03:37:00.000Z';
@@ -179,4 +179,58 @@ test('source fetch outage still leaves an explicit nontrade CHECK_DATA status',a
   statusPath:join(dir,'status.json'),fetcher:async()=>{throw Error('network down')}});
  assert.equal(r.status.state,'CHECK_DATA');assert.equal(r.status.brokerOrderAllowed,false);
  assert.equal(r.status.manualUserOrdersOnly,true);
+});
+
+test('source date is judged against the completed NYSE session, not regenerated timestamp',()=>{
+ assert.equal(latestCompletedSession('2026-11-27T17:59:00Z'),'2026-11-25');
+ assert.equal(latestCompletedSession('2026-11-27T18:00:00Z'),'2026-11-27');
+ assert.equal(latestCompletedSession('2026-12-06T00:00:00Z'),'2026-12-04');
+});
+test('HTTP 503 is retried; permanent failure identifies the source without leaking data',async()=>{
+ let calls=0,waits=0;
+ const fetcher=async()=>++calls===1?new Response('',{status:503}):new Response('ok',{status:200});
+ assert.equal(await get(fetcher,'https://example.invalid',{},'GITHUB_REF',async()=>{waits++}),'ok');
+ assert.equal(calls,2);assert.equal(waits,1);
+ await assert.rejects(get(async()=>new Response('secret',{status:403}),'https://example.invalid',{},'TIINGO_GLD',async()=>{}),/TIINGO_GLD_HTTP_403/);
+});
+test('runner waits for a missing GLD bar then appends one row only',async()=>{
+ const f=fixture(),m=mockFetch(f),dir=await mkdtemp(join(tmpdir(),'gold-wait-price-'));
+ let calls=0,waits=0;
+ const fetcher=async(url,opts)=>url.includes('tiingo.com')&&++calls===1?
+  new Response(JSON.stringify(f.bars.slice(0,1)),{status:200}):m.fetcher(url,opts);
+ const r=await runLongForward({now:NOW,token:'fixture',rowsPath:join(dir,'ledger.jsonl'),
+  statusPath:join(dir,'status.json'),fetcher,sleep:async()=>{waits++}});
+ assert.equal(r.decision,'APPEND');assert.equal(r.status.validObservations,1);
+ assert.equal(calls,2);assert.equal(waits,1);
+});
+test('only metadata regeneration at the same date is idempotent; economic revisions still block',async()=>{
+ const f=fixture(),row=decideForward({now:NOW,...f,rows:[]}).record,m=mockFetch(f);
+ const refreshed=structuredClone(f.source);
+ refreshed.signal.generatedAt='2026-10-13T00:00:00Z';
+ refreshed.status.generatedAt=refreshed.signal.generatedAt;
+ refreshed.signalBytes=JSON.stringify(refreshed.signal);
+ refreshed.statusBytes=JSON.stringify(refreshed.status);
+ assert.equal((await classifyRevision(refreshed,row,m.fetcher,async()=>{})).code,'REGENERATED_SOURCE_EQUIVALENT');
+ refreshed.signal.signal.target=0.25;
+ assert.equal((await classifyRevision(refreshed,row,m.fetcher,async()=>{})).code,'ORIGINAL_SOURCE_REVISED');
+ await assert.rejects(classifyRevision(refreshed,{...row,signalSha256:'f'.repeat(64)},m.fetcher,async()=>{}),/RECORDED_SOURCE_HASH_MISMATCH/);
+});
+test('runner polls stale upstream until the actual market date advances',async()=>{
+ const f=fixture(),dir=await mkdtemp(join(tmpdir(),'gold-wait-source-'));
+ const stale=structuredClone(f.source);
+ const now='2026-10-14T03:37:00Z';
+ shiftTo(f,'2026-10-13','2026-10-14',now);
+ f.bars.at(-1).date='2026-10-13T00:00:00Z';
+ let reads=0,waits=0;
+ const fetcher=async(url,opts)=>{
+  if(url.endsWith('/git/ref/heads/ops-state'))reads++;
+  const source=reads===1?stale:f.source;
+  if(url.endsWith('/signal.json'))return new Response(JSON.stringify(source.signal),{status:200});
+  if(url.endsWith('/status.json'))return new Response(JSON.stringify(source.status),{status:200});
+  return mockFetch(f).fetcher(url,opts);
+ };
+ const r=await runLongForward({now,token:'fixture',rowsPath:join(dir,'ledger.jsonl'),
+  statusPath:join(dir,'status.json'),fetcher,sleep:async()=>{waits++}});
+ assert.equal(r.decision,'APPEND',r.reason);assert.equal(r.status.lastRecordedSession,'2026-10-13');
+ assert.equal(reads,2);assert.equal(waits,1);
 });

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {mkdtemp,readFile,writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
-import {START,VERSION,valueSession,validateBar,validateValuations,runPerformance} from "../src/forward-valuation.mjs";
+import {START,VERSION,valueSession,validateBar,validateValuations,runPerformance,fetchPrice} from "../src/forward-valuation.mjs";
 
 const COMMIT="a".repeat(40),HASH="b".repeat(64);
 const signal=(date,target={TQQQ:1,GLD:0,CASH:0})=>({marketDataDate:date,target});
@@ -90,7 +90,20 @@ test("prestart script never backfills, never requires price providers, remains n
  assert.equal(r.decision,"BLOCKED");
  assert.equal(r.status.brokerOrderAllowed,false);
  assert.equal(r.status.recordCount,0);
- assert.ok(count>0);
+ assert.equal(count,0); // reject invalid local provenance before requesting any source
  const s=JSON.parse(await readFile(join(dir,"performance-status.json"),"utf8"));
  assert.equal(s.performanceCertification,"INDICATIVE_NOT_COMPARABLE");
+});
+
+test("delayed Tiingo daily bar is polled without accepting a previous session",async()=>{
+ const d="2026-12-04";let calls=0,waits=0;
+ const fetcher=async()=>new Response(JSON.stringify(++calls===1?[]:[{date:d,open:100,high:103,low:99,close:102}]),{status:200});
+ const result=await fetchPrice(fetcher,"GLD",d,"fixture",async()=>{waits++});
+ assert.equal(result.bar.close,102);assert.equal(calls,2);assert.equal(waits,1);
+});
+test("Tiingo unavailable prices identify the actual ticker and fail closed",async()=>{
+ const fetcher=async()=>new Response("[]",{status:200});
+ await assert.rejects(fetchPrice(fetcher,"TQQQ","2026-12-04","fixture",async()=>{}),/TIINGO_TQQQ_PRICE_NOT_PUBLISHED/);
+ await assert.rejects(fetchPrice(async()=>new Response("{}",{status:403}),"GLD","2026-12-04","fixture",async()=>{}),/TIINGO_GLD_HTTP_403/);
+ await assert.rejects(fetchPrice(async()=>new Response(JSON.stringify([{date:"2026-12-03",open:100,high:101,low:99,close:100}]),{status:200}),"GLD","2026-12-04","fixture",async()=>{}),/TIINGO_GLD_PRICE_BAR_INVALID/);
 });
