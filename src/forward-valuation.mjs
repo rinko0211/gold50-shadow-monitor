@@ -7,7 +7,7 @@
 import {readFile,writeFile,mkdir} from "node:fs/promises";
 import {dirname,resolve} from "node:path";
 import {sha256} from "./shadow.mjs";
-import {pinnedSource,validateRows,BASELINE} from "./long-forward.mjs";
+import {verifiedRecordedSource,latestCompletedSession,get,parseUpstream,validateRows,BASELINE} from "./long-forward.mjs";
 import {nextNyseSession,isCompletedNyseSession,isNyseSession} from "./calendar.mjs";
 
 export const START="2026-10-14", VERSION="gold50-valuation-v1";
@@ -56,14 +56,23 @@ export function validateBar(input,session){
   r.close/r.open<.5||r.close/r.open>2)throw Error("PRICE_BAR_INVALID_OR_SPLIT");
  return {open:r.open,close:r.close};
 }
-async function fetchPrice(fetcher,ticker,session,token){
+const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+export async function fetchPrice(fetcher,ticker,session,token,sleep=delay,polls=3){
  const url="https://api.tiingo.com/tiingo/daily/"+ticker+"/prices?startDate="+session+"&endDate="+session;
- const r=await fetcher(url,{method:"GET",redirect:"error",cache:"no-store",headers:{
-  Authorization:"Token "+token,Accept:"application/json","User-Agent":"Gold50-Risk-Shadow/1"}});
- if(!r?.ok||r.status!==200)throw Error("PRICE_HTTP_INVALID");
- const bytes=await r.text();
- if(!bytes||bytes.length>50000)throw Error("PRICE_RESPONSE_INVALID");
- return {bar:validateBar(JSON.parse(bytes),session),hash:sha256(bytes)};
+ const stage="TIINGO_"+ticker;
+ for(let i=0;i<polls;i++){
+  const bytes=await get(fetcher,url,{Authorization:"Token "+token,Accept:"application/json"},stage,sleep);
+  if(bytes.length>50000)throw Error(stage+"_INVALID_BODY");
+  const input=parseUpstream(bytes,stage);
+  if(Array.isArray(input)&&input.length===0){
+   if(i===polls-1)throw Error(stage+"_PRICE_NOT_PUBLISHED");
+   await sleep(30000);continue;
+  }
+  let bar;
+  try{bar=validateBar(input,session)}catch{throw Error(stage+"_PRICE_BAR_INVALID")}
+  return {bar,hash:sha256(bytes)};
+ }
+ throw Error(stage+"_PRICE_NOT_PUBLISHED");
 }
 /** No look-ahead: use only previous market day's immutable Gold50 signal. */
 export function valueSession({session,previousSignal,prices,previous=null,sourceCommit,pricesSha256}){
@@ -123,18 +132,19 @@ export async function runPerformance({now=new Date().toISOString(),token=process
  fetcher=globalThis.fetch,signalsPath=resolve("forward/ledger.jsonl"),
  signalStatusPath=resolve("forward/status.json"),
  rowsPath=resolve("forward/performance-ledger.jsonl"),
- statusPath=resolve("forward/performance-status.json")}={}){
+ statusPath=resolve("forward/performance-status.json"),sleep=delay,polls=3}={}){
  const rows=await ledger(rowsPath,validateValuations);
  let attempt="WAIT",reason=null;
  try{
-  const source=await pinnedSource(fetcher),d=source.signal.dataDate;
   const signals=await ledger(signalsPath,validateRows);
+  const recorded=signals.at(-1),d=recorded?.marketDataDate;
   const s=JSON.parse(await readFile(signalStatusPath,"utf8"));
   if(s.baseline!==BASELINE||s.state!=="ACCUMULATING"||
    s.lastRecordedSession!==d||s.validObservations!==signals.length||
-   signals.at(-1)?.marketDataDate!==d)throw Error("SIGNAL_SOURCE_NOT_READY");
+   !recorded)throw Error("SIGNAL_SOURCE_NOT_READY");
   if(d<START){reason="BEFORE_PERFORMANCE_START"}
   else if(!isCompletedNyseSession(d,now))throw Error("MARKET_NOT_CLOSED");
+  else if(d!==latestCompletedSession(now))throw Error("VALUATION_SESSION_STALE");
   else if(rows.at(-1)?.marketDataDate===d){attempt="DUPLICATE";reason="SESSION_ALREADY_RECORDED"}
   else if(!token)throw Error("PRICE_TOKEN_MISSING");
   else{
@@ -142,7 +152,8 @@ export async function runPerformance({now=new Date().toISOString(),token=process
    if(!previousSignal||nextNyseSession(previousSignal.marketDataDate)!==d||
     signals.at(-1).continuity?.kind==="UNOBSERVED_GAP")
     throw Error("MISSING_PREVIOUS_SIGNAL");
-   const [a,b]=await Promise.all(["TQQQ","GLD"].map(t=>fetchPrice(fetcher,t,d,token)));
+   const source=await verifiedRecordedSource(recorded,fetcher,sleep);
+   const [a,b]=await Promise.all(["TQQQ","GLD"].map(t=>fetchPrice(fetcher,t,d,token,sleep,polls)));
    const incumbentClose=source.signal.assetClose??source.signal.tqqqClose;
    if(!pos(incumbentClose)||Math.abs(a.bar.close/incumbentClose-1)>0.005)
     throw Error("TQQQ_PRICE_SOURCE_MISMATCH");
