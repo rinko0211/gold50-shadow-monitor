@@ -11,9 +11,9 @@
     "CASH": 0.5
   },
   "nextExpectedSession": "2026-12-16",
-  "attempt": "APPEND",
-  "reasonCode": null,
-  "evaluatedAt": "2026-12-16T09:36:21.323Z",
+  "attempt": "DUPLICATE",
+  "reasonCode": "EXACT_SESSION_ALREADY_RECORDED",
+  "evaluatedAt": "2026-12-16T14:46:31.755Z",
   "observedSegments": 5,
   "unobservedGapCount": 4,
   "performanceCertification": "NOT_AVAILABLE_SIGNAL_TRACK_ONLY",
