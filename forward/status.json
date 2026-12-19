@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "baseline": "gold50-prospective-forward-v1-20261012",
   "startDate": "2026-10-12",
-  "state": "ACCUMULATING",
+  "state": "CHECK_DATA",
   "validObservations": 41,
   "lastRecordedSession": "2026-12-17",
   "lastAllocation": {
@@ -11,9 +11,9 @@
     "CASH": 0.5
   },
   "nextExpectedSession": "2026-12-18",
-  "attempt": "DUPLICATE",
-  "reasonCode": "EXACT_SESSION_ALREADY_RECORDED",
-  "evaluatedAt": "2026-12-18T16:53:23.827Z",
+  "attempt": "BLOCKED",
+  "reasonCode": "GITHUB_MARKET_DATE_PENDING",
+  "evaluatedAt": "2026-12-19T00:52:34.040Z",
   "observedSegments": 5,
   "unobservedGapCount": 4,
   "performanceCertification": "NOT_AVAILABLE_SIGNAL_TRACK_ONLY",
