@@ -35,3 +35,15 @@ test('HTTP date Retry-After and JSON content-type HTML both handled',async()=>{
  let n=0;await assert.rejects(requestText(async()=>{n++;return new Response('{}',{headers:{'content-type':'text/html'}})},
  'https://example.invalid',{sleep:noWait}),/HTML_RESPONSE/);assert.equal(n,3);
 });
+
+test('TLS validation and rejected redirects are distinct permanent failures, never bypassed',async()=>{
+ for(const [cause,expected] of [[{code:'SELF_SIGNED_CERT_IN_CHAIN'},'TLS_VERIFICATION_FAILED_SELF_SIGNED_CERT_IN_CHAIN'],
+ [{message:'unexpected redirect'},'REDIRECT_REJECTED']]){
+  let n=0;await assert.rejects(requestText(async()=>{n++;throw Object.assign(Error('secret URL'),{cause})},'https://example.invalid',
+   {sleep:noWait,stage:'TEST'}),e=>e.message==='TEST_'+expected);assert.equal(n,1);
+ }
+});
+test('safe DNS/socket diagnostics retain retry without leaking arbitrary exception text',async()=>{
+ let n=0;await assert.rejects(requestText(async()=>{n++;throw Object.assign(Error('secret URL'),{cause:{code:'EAI_AGAIN'}})},
+  'https://example.invalid',{sleep:noWait,stage:'TEST'}),/TEST_NETWORK_OR_TIMEOUT_EAI_AGAIN/);assert.equal(n,3);
+});
