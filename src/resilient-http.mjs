@@ -16,6 +16,16 @@ export function retryPolicy(response, now = Date.now()) {
     code: primary ? 'RATE_LIMIT_PRIMARY' : secondary ? 'RATE_LIMIT_SECONDARY' : 'HTTP_' + status,
     waitMs: Number.isFinite(wait) ? Math.max(0, wait) : 0};
 }
+export function transportFailure(error){
+ const code=error?.cause?.code??error?.code;
+ if(['CERT_HAS_EXPIRED','DEPTH_ZERO_SELF_SIGNED_CERT','SELF_SIGNED_CERT_IN_CHAIN',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE','UNABLE_TO_GET_ISSUER_CERT_LOCALLY','ERR_TLS_CERT_ALTNAME_INVALID'].includes(code))
+  return {code:'TLS_VERIFICATION_FAILED_'+code,retry:false};
+ if(error?.cause?.message==='unexpected redirect')return {code:'REDIRECT_REJECTED',retry:false};
+ if(['TimeoutError','AbortError'].includes(error?.name))return {code:'NETWORK_OR_TIMEOUT_'+error.name.toUpperCase(),retry:true};
+ const safe=typeof code==='string'&&/^[A-Z0-9_]{2,64}$/.test(code)?'_'+code:'';
+ return {code:'NETWORK_OR_TIMEOUT'+safe,retry:true};
+}
 export async function requestText(fetcher, url, {headers = {}, stage = 'UPSTREAM', kind = 'json',
   sleep = delay, random = Math.random, clock = Date.now, attempts = 3, timeoutMs = 20000,
   maxWaitMs = 60000, maxBytes = 1500000} = {}) {
@@ -42,7 +52,8 @@ export async function requestText(fetcher, url, {headers = {}, stage = 'UPSTREAM
       }
     } catch (e) {
       if (e?.diagnosticCode) throw e;
-      code = stage + '_NETWORK_OR_TIMEOUT';
+      const failure=transportFailure(e);code=stage+'_'+failure.code;
+      if(!failure.retry)throw fault(code);
     }
     if (i === attempts - 1) throw fault(code);
     await sleep(Math.max(waitMs, 1000 * 2 ** i + Math.floor(random() * 500)));
