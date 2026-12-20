@@ -13,7 +13,7 @@
   "nextExpectedSession": "2026-12-21",
   "attempt": "DUPLICATE",
   "reasonCode": "EXACT_SESSION_ALREADY_RECORDED",
-  "evaluatedAt": "2026-12-20T22:34:36.255Z",
+  "evaluatedAt": "2026-12-20T22:54:46.020Z",
   "observedSegments": 5,
   "unobservedGapCount": 4,
   "performanceCertification": "NOT_AVAILABLE_SIGNAL_TRACK_ONLY",
@@ -23,8 +23,8 @@
   "manualUserOrdersOnly": true,
   "rawTiingoOhlcPersisted": false,
   "lastSuccessfulObservedAt": "2026-12-19T09:34:52.931Z",
-  "lastAttemptAt": "2026-12-20T22:34:36.255Z",
-  "lastHeartbeat": "2026-12-20T22:34:36.255Z",
+  "lastAttemptAt": "2026-12-20T22:54:46.020Z",
+  "lastHeartbeat": "2026-12-20T22:54:46.020Z",
   "consecutiveFailures": 0,
   "expectedCompletedSession": "2026-12-18"
 }
