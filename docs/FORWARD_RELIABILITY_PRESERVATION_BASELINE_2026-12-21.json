@@ -1,0 +1,42 @@
+{
+  "tqqq-signal-lab/github-pages/public/data/forward-ledger.json": {
+    "ref": "origin/ops-state",
+    "sha256": "d6c9b5a2ea66c3151ea7ae6e0353d7b9aba689f0b68905b7db5e2fd6090e4832",
+    "bytes": 469082
+  },
+  "tqqq-signal-lab/github-pages/public/data/phase-5-forward-ledger.json": {
+    "ref": "origin/ops-state",
+    "sha256": "f42261874e24b52a0b293d2301699bfaea0d38e621232dce0bf2fcab27654e5d",
+    "bytes": 300404
+  },
+  "tqqq-signal-lab/github-pages/public/data/production-config.json": {
+    "ref": "origin/ops-state",
+    "sha256": "58f0eb611ebe96597a2daff1ecf1fa19f16f979243c069d4cc7ba5788ed8766d",
+    "bytes": 304
+  },
+  "gold50-shadow-monitor/forward/ledger.jsonl": {
+    "ref": "HEAD",
+    "sha256": "31b6e20ea81d3bbe3ee34ff71f44ed94dd430214761523373c02ec62261877db",
+    "bytes": 43465
+  },
+  "gold50-shadow-monitor/forward/performance-ledger.jsonl": {
+    "ref": "HEAD",
+    "sha256": "f5aedc4bdaa79923c59198bc5f40ecf05cb25b33fcad6ef21bccfee87f384e76",
+    "bytes": 25732
+  },
+  "gold50-shadow-monitor/phase-c/observations.jsonl": {
+    "ref": "HEAD",
+    "sha256": "4e53970553fa797687fa80a8da81cf710c85445b25cc37aef4a8d0e7cb4970b6",
+    "bytes": 100707
+  },
+  "gold50-shadow-monitor/phase-c/status.json": {
+    "ref": "HEAD",
+    "sha256": "09547f7408e4de8e9f224d99c6e5a26d914aaf0e032adc46ef1163b2602f2eb5",
+    "bytes": 2649
+  },
+  "gold50-shadow-monitor/src/shadow.mjs": {
+    "ref": "HEAD",
+    "sha256": "7d44f8892a4acaa12996c453821242a4277bd1bbff15b50eb1528afa4c8533a0",
+    "bytes": 9897
+  }
+}

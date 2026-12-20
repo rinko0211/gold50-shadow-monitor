@@ -1,44 +1,43 @@
 name: Gold50 Prospective Forward (Research Only)
-
 on:
   schedule:
     - cron: '37 21,23 * * 1-5'
     - cron: '37 3,7,11,13 * * 2-6'
+  repository_dispatch:
+    types: [tqqq-ops-state-persisted]
   workflow_dispatch:
   push:
     branches: [main]
     paths:
-      - 'src/long-forward.mjs'
-      - 'src/forward-valuation.mjs'
-      - 'tests/long-forward.test.mjs'
-      - 'tests/forward-valuation.test.mjs'
-      - 'forward/status.json'
-      - 'forward/performance-status.json'
-      - 'forward/performance-ledger.jsonl'
-      - 'forward/ledger.jsonl'
+      - 'src/**'
+      - 'tests/**'
       - '.github/workflows/gold50-long-forward.yml'
-
-permissions:
-  contents: write
-
+permissions: {}
 concurrency:
   group: gold50-prospective-forward-main
   cancel-in-progress: false
-
 jobs:
   observe:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+    outputs:
+      base_sha: ${{ steps.base.outputs.sha }}
+      data_sha: ${{ steps.stage.outputs.sha }}
+      capture_rc: ${{ steps.forward.outputs.capture_rc }}
+      perf_rc: ${{ steps.perf.outputs.perf_rc }}
     steps:
-      - name: Checkout exact main
+      - name: Checkout exact main without write credentials
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: main
           fetch-depth: 1
-          persist-credentials: true
-      - name: Node.js runtime
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+          persist-credentials: false
+      - id: base
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
       - name: Regression tests
@@ -54,6 +53,9 @@ jobs:
       - name: Capture read-only prospective Gold50 session
         id: forward
         env:
+          GH_REF_TRANSPORT: 'git'
+          GH_READ_TOKEN: ${{ github.token }}
+          FORWARD_ARCHIVE_ENABLED: 'true'
           TIINGO_API_TOKEN: ${{ secrets.TIINGO_API_TOKEN }}
         run: |
           set +e
@@ -61,10 +63,12 @@ jobs:
           rc=$?
           echo "capture_rc=$rc" >> "$GITHUB_OUTPUT"
           exit 0
-      - name: Capture prospective Gold50 model valuation (DD research only)
+      - name: Capture model valuation independently of today's allocation
         id: perf
-        if: steps.forward.outputs.capture_rc == '0'
         env:
+          GH_REF_TRANSPORT: 'git'
+          GH_READ_TOKEN: ${{ github.token }}
+          FORWARD_ARCHIVE_ENABLED: 'true'
           TIINGO_API_TOKEN: ${{ secrets.TIINGO_API_TOKEN }}
         run: |
           set +e
@@ -72,25 +76,80 @@ jobs:
           rc=$?
           echo "perf_rc=$rc" >> "$GITHUB_OUTPUT"
           exit 0
-      - name: Persist only forward research files
+      - name: Stage only derived research evidence
+        id: stage
         run: |
           set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -- forward/ledger.jsonl forward/status.json forward/performance-ledger.jsonl forward/performance-status.json
-          if git diff --cached --quiet; then
-            echo "No new observations"
-          else
-            git commit -m "research: append prospective Gold50 observation/status"
+          mkdir -p candidate/forward
+          cp forward/ledger.jsonl forward/status.json forward/performance-ledger.jsonl forward/performance-status.json candidate/forward/
+          if [ -f forward/delivery-ledger.jsonl ]; then cp forward/delivery-ledger.jsonl candidate/forward/; fi
+          echo "sha=$(cd candidate && find forward -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+          git diff --exit-code -- phase-c src/shadow.mjs src/calendar.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gold50-forward-candidate
+          path: candidate
+          if-no-files-found: error
+  persist:
+    needs: observe
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: main
+          persist-credentials: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gold50-forward-candidate
+          path: candidate
+      - name: CAS and immutable ledger prefix validation
+        env:
+          EXPECTED_BASE_SHA: ${{ needs.observe.outputs.base_sha }}
+          EXPECTED_DATA_SHA: ${{ needs.observe.outputs.data_sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_BASE_SHA"
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$EXPECTED_BASE_SHA"
+          actual="$(cd candidate && find forward -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | awk '{print $1}')"
+          test "$actual" = "$EXPECTED_DATA_SHA"
+          python - <<'PY'
+          import pathlib,json
+          allowed={'ledger.jsonl','status.json','performance-ledger.jsonl','performance-status.json','delivery-ledger.jsonl'}
+          files=list(pathlib.Path('candidate/forward').iterdir())
+          assert {p.name for p in files} <= allowed
+          for p in files:
+              assert p.is_file() and not p.is_symlink()
+              prior=pathlib.Path('forward')/p.name
+              if p.suffix=='.jsonl':
+                  assert p.read_bytes().startswith(prior.read_bytes() if prior.exists() else b''), 'LEDGER_PREFIX_CHANGED'
+              else:
+                  status=json.loads(p.read_text())
+                  assert status['brokerOrderAllowed'] is False and status['mode']=='SHADOW_RESEARCH'
+          PY
+          cp candidate/forward/* forward/
+          git add -- forward/
+          if ! git diff --cached --quiet; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'research: append prospective Gold50 observation/status'
+            test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$EXPECTED_BASE_SHA"
             git push origin HEAD:main
           fi
-      - name: Preserve failure status and fail workflow
-        if: always() && steps.forward.outputs.capture_rc != '0'
+  enforce:
+    needs: [observe, persist]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Verify both independent observations and persistence
+        env:
+          CAPTURE_RC: ${{ needs.observe.outputs.capture_rc }}
+          PERF_RC: ${{ needs.observe.outputs.perf_rc }}
+          PERSIST_RESULT: ${{ needs.persist.result }}
         run: |
-          echo "::error::Gold50 source validation blocked, no order permitted."
-          exit 1
-      - name: Preserve valuation fail-closed status and flag missing DD input
-        if: always() && steps.forward.outputs.capture_rc == '0' && steps.perf.outputs.perf_rc != '0'
-        run: |
-          echo "::error::Gold50 indicative valuation blocked; no model DD advanced."
-          exit 1
+          test "$PERSIST_RESULT" = 'success'
+          test "$CAPTURE_RC" = '0'
+          test "$PERF_RC" = '0'

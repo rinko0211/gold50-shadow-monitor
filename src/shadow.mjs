@@ -99,7 +99,7 @@ function validateGold(gold, signalDate, now, issues) {
   return result;
 }
 
-function validateSource({ signal, status, sourceBytes, now }) {
+export function validateSource({ signal, status, sourceBytes, now }) {
   const issues = [];
   const source = signal?.signal;
   if (!signal || !source || typeof sourceBytes !== "string") issues.push("SOURCE_MISSING");
