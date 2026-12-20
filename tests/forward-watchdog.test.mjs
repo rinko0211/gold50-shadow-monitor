@@ -14,3 +14,11 @@ test('watchdog cannot dispatch strategy promotion, other repo or non-main workfl
  'rinko0211/tqqq-signal-lab','daily-signal.yml','fixture');
  assert.deepEqual(JSON.parse(observed.opts.body),{ref:'main'});assert.equal(observed.opts.redirect,'error');
 });
+
+test('failed health is repaired even with existing observations; reruns respect actual start cooldown',()=>{
+ const now=Date.parse('2026-12-21T00:00:00Z');
+ const input={expected:'2026-12-18',covered:true,healthFailed:true,now,runs:[{status:'completed',created_at:'2026-12-19T00:00:00Z',run_started_at:'2026-12-20T23:59:00Z'}]};
+ assert.equal(recoveryDecision(input).state,'RETRY_COOLDOWN');
+ assert.equal(recoveryDecision({...input,runs:[]}).state,'LATEST_FETCH_FAILED');
+ assert.equal(recoveryDecision({...input,healthFailed:false}).state,'CURRENT');
+});

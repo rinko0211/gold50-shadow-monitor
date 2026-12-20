@@ -31,3 +31,11 @@ test("Gold50 provider job is read-only; privileged persistence uses CAS and immu
  assert.match(observe,/persist-credentials: false/);assert.match(persist,/LEDGER_PREFIX_CHANGED/);
  assert.match(persist,/EXPECTED_BASE_SHA/);assert.doesNotMatch(persist,/TIINGO_API_TOKEN|node src\//);
 });
+
+test("Gold50 reruns use the producing observation attempt's candidate without deleting history",async()=>{
+ const y=await readFile(".github/workflows/gold50-long-forward.yml","utf8");
+ assert.ok(y.includes('candidate_artifact=gold50-forward-candidate-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}'));
+ assert.ok(y.includes('name: ${{ steps.base.outputs.candidate_artifact }}'));
+ assert.ok(y.includes('name: ${{ needs.observe.outputs.candidate_artifact }}'));
+ assert.doesNotMatch(y,/delete-artifact|overwrite: true/);
+});
