@@ -17,3 +17,9 @@ export async function dispatchObservation(fetcher,repo,workflow,token){
   body:JSON.stringify({ref:'main'})});
  if(r.status!==204)throw Error('RECOVERY_DISPATCH_HTTP_'+r.status);
 }
+
+/** A completed failed publication must remain recoverable even when data coverage is current. */
+export function latestRunFailed(runs){
+ const latest=[...runs].sort((a,b)=>(Date.parse(b.run_started_at??b.created_at)||0)-(Date.parse(a.run_started_at??a.created_at)||0))[0];
+ return Boolean(latest&&['failure','cancelled','timed_out','action_required'].includes(latest.conclusion));
+}
