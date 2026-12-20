@@ -188,8 +188,8 @@ test('source date is judged against the completed NYSE session, not regenerated 
 });
 test('HTTP 503 is retried; permanent failure identifies the source without leaking data',async()=>{
  let calls=0,waits=0;
- const fetcher=async()=>++calls===1?new Response('',{status:503}):new Response('ok',{status:200});
- assert.equal(await get(fetcher,'https://example.invalid',{},'GITHUB_REF',async()=>{waits++}),'ok');
+ const fetcher=async()=>++calls===1?new Response('',{status:503}):new Response('\"ok\"',{status:200});
+ assert.equal(await get(fetcher,'https://example.invalid',{},'GITHUB_REF',async()=>{waits++}),'\"ok\"');
  assert.equal(calls,2);assert.equal(waits,1);
  await assert.rejects(get(async()=>new Response('secret',{status:403}),'https://example.invalid',{},'TIINGO_GLD',async()=>{}),/TIINGO_GLD_HTTP_403/);
 });

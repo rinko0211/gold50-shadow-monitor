@@ -6,9 +6,9 @@
  */
 import {readFile,writeFile,mkdir} from "node:fs/promises";
 import {dirname,resolve} from "node:path";
-import {sha256} from "./shadow.mjs";
-import {verifiedRecordedSource,latestCompletedSession,get,parseUpstream,validateRows,BASELINE} from "./long-forward.mjs";
-import {nextNyseSession,isCompletedNyseSession,isNyseSession} from "./calendar.mjs";
+import {sha256,validateSource,mapGold50} from "./shadow.mjs";
+import {pinnedSource,verifiedRecordedSource,latestCompletedSession,get,parseUpstream,validateRows,BASELINE} from "./long-forward.mjs";
+import {nextNyseSession,isCompletedNyseSession,isNyseSession,executionWindow} from "./calendar.mjs";
 
 export const START="2026-10-14", VERSION="gold50-valuation-v1";
 const INITIAL=100, COST=0.0008; // 3 bp commission + 5 bp slippage
@@ -128,49 +128,66 @@ function status(rows,now,attempt,reason){
   brokerOrderAllowed:false,rawTiingoOhlcPersisted:false,
   performanceCertification:"INDICATIVE_NOT_COMPARABLE"};
 }
-export async function runPerformance({now=new Date().toISOString(),token=process.env.TIINGO_API_TOKEN,
+export async function runPerformance({now,clock=()=>new Date().toISOString(),token=process.env.TIINGO_API_TOKEN,
  fetcher=globalThis.fetch,signalsPath=resolve("forward/ledger.jsonl"),
  signalStatusPath=resolve("forward/status.json"),
  rowsPath=resolve("forward/performance-ledger.jsonl"),
- statusPath=resolve("forward/performance-status.json"),sleep=delay,polls=3}={}){
+ statusPath=resolve("forward/performance-status.json"),sleep=delay,polls=3,
+ archive=process.env.FORWARD_ARCHIVE_ENABLED==='true'}={}){
+ let evaluatedAt=now??clock();
  const rows=await ledger(rowsPath,validateValuations);
  let attempt="WAIT",reason=null;
  try{
   const signals=await ledger(signalsPath,validateRows);
-  const recorded=signals.at(-1),d=recorded?.marketDataDate;
+  const recorded=signals.at(-1),d=latestCompletedSession(evaluatedAt);
   const s=JSON.parse(await readFile(signalStatusPath,"utf8"));
-  if(s.baseline!==BASELINE||s.state!=="ACCUMULATING"||
-   s.lastRecordedSession!==d||s.validObservations!==signals.length||
+  if(s.baseline!==BASELINE||
+   s.lastRecordedSession!==recorded?.marketDataDate||s.validObservations!==signals.length||
    !recorded)throw Error("SIGNAL_SOURCE_NOT_READY");
   if(d<START){reason="BEFORE_PERFORMANCE_START"}
-  else if(!isCompletedNyseSession(d,now))throw Error("MARKET_NOT_CLOSED");
-  else if(d!==latestCompletedSession(now))throw Error("VALUATION_SESSION_STALE");
+  else if(!isCompletedNyseSession(d,evaluatedAt))throw Error("MARKET_NOT_CLOSED");
+  else if(d!==latestCompletedSession(evaluatedAt))throw Error("VALUATION_SESSION_STALE");
   else if(rows.at(-1)?.marketDataDate===d){attempt="DUPLICATE";reason="SESSION_ALREADY_RECORDED"}
   else if(!token)throw Error("PRICE_TOKEN_MISSING");
   else{
-   const previousSignal=signals.at(-2);
-   if(!previousSignal||nextNyseSession(previousSignal.marketDataDate)!==d||
-    signals.at(-1).continuity?.kind==="UNOBSERVED_GAP")
-    throw Error("MISSING_PREVIOUS_SIGNAL");
-   const source=await verifiedRecordedSource(recorded,fetcher,sleep);
+   const previousSignal=signals.find(r=>nextNyseSession(r.marketDataDate)===d);
+   if(!previousSignal)throw Error("MISSING_PREVIOUS_SIGNAL");
+   if(previousSignal.execution?.earliestLegalDate!==d||
+    executionWindow(d,previousSignal.observedAt)!=="UPCOMING_OPEN")throw Error("PREVIOUS_SIGNAL_MISSED_OPEN");
+   const previousSource=await verifiedRecordedSource(previousSignal,fetcher,sleep);
+   if(JSON.stringify(mapGold50(previousSource.signal.signal.target))!==JSON.stringify(previousSignal.target))
+    throw Error("PREVIOUS_ALLOCATION_MISMATCH");
+   const currentSignal=signals.find(r=>r.marketDataDate===d);
+   const source=currentSignal?await verifiedRecordedSource(currentSignal,fetcher,sleep):await pinnedSource(fetcher,sleep,{archive});
+   if(source.signal.dataDate!==d)throw Error("VALUATION_SESSION_STALE");
+   // Current close proof is required; today's Gold50 allocation is not an input.
+   const issues=validateSource({signal:source.signal,status:source.status,sourceBytes:source.signalBytes,now:evaluatedAt}).issues;
+   if(issues.some(k=>k!=="EXECUTION_DATE_MISMATCH"))throw Error("VALUATION_CURRENT_SOURCE_INVALID");
    const [a,b]=await Promise.all(["TQQQ","GLD"].map(t=>fetchPrice(fetcher,t,d,token,sleep,polls)));
+   evaluatedAt=now??clock();
+   if(d!==latestCompletedSession(evaluatedAt))throw Error("VALUATION_SESSION_STALE");
    const incumbentClose=source.signal.assetClose??source.signal.tqqqClose;
    if(!pos(incumbentClose)||Math.abs(a.bar.close/incumbentClose-1)>0.005)
     throw Error("TQQQ_PRICE_SOURCE_MISMATCH");
    const row=valueSession({session:d,previousSignal,previous:rows.at(-1)??null,
     prices:{TQQQ:a.bar,GLD:b.bar},sourceCommit:source.sha,
     pricesSha256:sha256(a.hash+":"+b.hash)});
+   row.valuedAt=evaluatedAt;row.allocationObservedAt=previousSignal.observedAt;
+   row.priceObservationClass=currentSignal?'WITH_SIGNAL':'PRICE_ONLY';
+   if(source.archiveDate)row.sourceArchiveDate=source.archiveDate;
    await mkdir(dirname(rowsPath),{recursive:true});
    await writeFile(rowsPath,JSON.stringify(row)+"\n",{flag:"a",encoding:"utf8"});
    rows.push(row);attempt="APPEND";
   }
  }catch(e){attempt="BLOCKED";reason=failure(e)}
- const st=status(rows,now,attempt,reason);
+ const st=status(rows,evaluatedAt,attempt,reason);
  await mkdir(dirname(statusPath),{recursive:true});
  let prior=null;try{prior=JSON.parse(await readFile(statusPath,"utf8"))}catch{}
- if(attempt==="APPEND"||prior?.state!==st.state||prior?.reasonCode!==st.reasonCode||
-  prior?.recordCount!==st.recordCount)
-  await writeFile(statusPath,JSON.stringify(st,null,2)+"\n","utf8");
+ st.lastHeartbeat=evaluatedAt;st.lastAttemptAt=evaluatedAt;
+ st.consecutiveFailures=attempt==='BLOCKED'?(prior?.consecutiveFailures??0)+1:0;
+ st.lastSuccessfulObservedAt=rows.at(-1)?.valuedAt??null;
+ st.expectedCompletedSession=latestCompletedSession(evaluatedAt);
+ await writeFile(statusPath,JSON.stringify(st,null,2)+"\n","utf8");
  return {decision:attempt,status:st,reason};
 }
 if(process.argv[1]&&import.meta.url===new URL("file://"+process.argv[1]).href){

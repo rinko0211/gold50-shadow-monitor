@@ -44,8 +44,7 @@ async function refresh(){
   field('next',s.nextExpectedSession??'確認中');
   const a=s.lastAllocation;
   field('allocation',a?['TQQQ','GLD','CASH'].map(k=>k+': '+(a[k]*100).toFixed(1)+'%').join(' ／ '):'初回観測待ち');
-  field('diagnostics',s.reasonCode?'停止理由：'+s.reasonCode:
-   '検証済みの新しい観測がある場合のみ記録します。最終取得状態：'+(s.attempt??'未実行'));
+  field('diagnostics','最終正常観測：'+(s.lastSuccessfulObservedAt??'未確認')+'\n最新取得試行：'+(s.lastAttemptAt??s.evaluatedAt??'未確認')+' / '+(s.attempt??'未実行')+'\n期待市場日：'+(s.expectedCompletedSession??'未確認')+'\n連続失敗：'+(s.consecutiveFailures??0)+'\n'+(s.reasonCode??'検証済み観測のみ記録'));
  }catch(e){
   for(const id of ['count','last','next','allocation'])field(id,'—');
   field('state','検証できません');
