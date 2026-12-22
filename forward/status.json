@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "baseline": "gold50-prospective-forward-v1-20261012",
   "startDate": "2026-10-12",
-  "state": "ACCUMULATING",
+  "state": "CHECK_DATA",
   "validObservations": 42,
   "lastRecordedSession": "2026-12-18",
   "lastAllocation": {
@@ -11,9 +11,9 @@
     "CASH": 0.5
   },
   "nextExpectedSession": "2026-12-21",
-  "attempt": "DUPLICATE",
-  "reasonCode": "EXACT_SESSION_ALREADY_RECORDED",
-  "evaluatedAt": "2026-12-20T23:15:24.658Z",
+  "attempt": "BLOCKED",
+  "reasonCode": "GITHUB_MARKET_DATE_PENDING",
+  "evaluatedAt": "2026-12-22T00:51:56.094Z",
   "observedSegments": 5,
   "unobservedGapCount": 4,
   "performanceCertification": "NOT_AVAILABLE_SIGNAL_TRACK_ONLY",
@@ -23,8 +23,8 @@
   "manualUserOrdersOnly": true,
   "rawTiingoOhlcPersisted": false,
   "lastSuccessfulObservedAt": "2026-12-19T09:34:52.931Z",
-  "lastAttemptAt": "2026-12-20T23:15:24.658Z",
-  "lastHeartbeat": "2026-12-20T23:15:24.658Z",
-  "consecutiveFailures": 0,
-  "expectedCompletedSession": "2026-12-18"
+  "lastAttemptAt": "2026-12-22T00:51:56.094Z",
+  "lastHeartbeat": "2026-12-22T00:51:56.094Z",
+  "consecutiveFailures": 1,
+  "expectedCompletedSession": "2026-12-21"
 }
