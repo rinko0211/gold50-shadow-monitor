@@ -11,14 +11,14 @@
   "segments": 4,
   "attempt": "BLOCKED",
   "reasonCode": "VALUATION_SESSION_STALE",
-  "evaluatedAt": "2026-12-23T01:30:46.677Z",
+  "evaluatedAt": "2026-12-23T01:41:42.466Z",
   "mode": "SHADOW_RESEARCH",
   "brokerOrderAllowed": false,
   "rawTiingoOhlcPersisted": false,
   "performanceCertification": "INDICATIVE_NOT_COMPARABLE",
-  "lastHeartbeat": "2026-12-23T01:30:46.677Z",
-  "lastAttemptAt": "2026-12-23T01:30:46.677Z",
-  "consecutiveFailures": 1,
+  "lastHeartbeat": "2026-12-23T01:41:42.466Z",
+  "lastAttemptAt": "2026-12-23T01:41:42.466Z",
+  "consecutiveFailures": 2,
   "lastSuccessfulObservedAt": "2026-12-22T07:08:54.118Z",
   "expectedCompletedSession": "2026-12-22"
 }
