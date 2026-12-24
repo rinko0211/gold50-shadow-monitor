@@ -11,9 +11,9 @@
     "CASH": 0.5
   },
   "nextExpectedSession": "2026-12-24",
-  "attempt": "APPEND",
-  "reasonCode": null,
-  "evaluatedAt": "2026-12-24T07:57:21.997Z",
+  "attempt": "DUPLICATE",
+  "reasonCode": "EXACT_SESSION_ALREADY_RECORDED",
+  "evaluatedAt": "2026-12-24T10:50:56.317Z",
   "observedSegments": 5,
   "unobservedGapCount": 4,
   "performanceCertification": "NOT_AVAILABLE_SIGNAL_TRACK_ONLY",
@@ -23,8 +23,8 @@
   "manualUserOrdersOnly": true,
   "rawTiingoOhlcPersisted": false,
   "lastSuccessfulObservedAt": "2026-12-24T07:57:21.997Z",
-  "lastAttemptAt": "2026-12-24T07:57:21.997Z",
-  "lastHeartbeat": "2026-12-24T07:57:21.997Z",
+  "lastAttemptAt": "2026-12-24T10:50:56.317Z",
+  "lastHeartbeat": "2026-12-24T10:50:56.317Z",
   "consecutiveFailures": 0,
   "expectedCompletedSession": "2026-12-23"
 }
