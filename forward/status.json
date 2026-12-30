@@ -13,7 +13,7 @@
   "nextExpectedSession": "2026-12-29",
   "attempt": "BLOCKED",
   "reasonCode": "GITHUB_MARKET_DATE_PENDING",
-  "evaluatedAt": "2026-12-30T02:09:00.772Z",
+  "evaluatedAt": "2026-12-30T07:29:39.858Z",
   "observedSegments": 5,
   "unobservedGapCount": 4,
   "performanceCertification": "NOT_AVAILABLE_SIGNAL_TRACK_ONLY",
@@ -23,8 +23,8 @@
   "manualUserOrdersOnly": true,
   "rawTiingoOhlcPersisted": false,
   "lastSuccessfulObservedAt": "2026-12-29T03:04:26.255Z",
-  "lastAttemptAt": "2026-12-30T02:09:00.772Z",
-  "lastHeartbeat": "2026-12-30T02:09:00.772Z",
-  "consecutiveFailures": 3,
+  "lastAttemptAt": "2026-12-30T07:29:39.858Z",
+  "lastHeartbeat": "2026-12-30T07:29:39.858Z",
+  "consecutiveFailures": 4,
   "expectedCompletedSession": "2026-12-29"
 }
